@@ -1,0 +1,541 @@
+---
+title: "Forecasting Unemployment in New York"
+author: "Jean Tinialaou"
+date: "2026-12-07"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+# Business Forecasting Final Exam
+
+## Introduction
+
+This project forecasts the unemployment rate (UnemployedLF, the percent of the labor force that is unemployed) for New York. Forecasting unemployment helps politicians and policy makers to better understand the economic health of a region. The data runs monthly from January 1976 to December 2019. The rows in the file are labelled New York city.
+
+```{r}
+library(fpp2)
+```
+
+## Import Data
+
+```{r}
+ny <- read.csv("C:/Users/jeant/Downloads/Data_NewYorkEdited.csv", fileEncoding = "UTF-8-BOM")
+ny <- ny[!is.na(ny$Year), ]
+head(ny)
+tail(ny)
+
+unemp <- ts(ny$UnemployedLF, start = c(1976, 1), frequency = 12)
+unemp
+```
+
+### Plot and Inference
+
+```{r}
+plot(unemp, main = "New York Unemployment Rate (Jan 1976 - Dec 2019)", ylab = "Unemployed (% of labor force)", xlab = "Year")
+```
+
+The unemployment rate moves in long economic cycles. It peaks during recessions (1976, 1982-83, 1991-92, 2002-03 and 2009-2012) and falls during expansions. The highest value is 11.5% in 1992 and the lowest is 3.8% in 2019 compared to the US target 4%. Unemployment rises fast when a recession starts (for example after 2001 and in 2008-09) but falls slowly during recoveries. Since 2012 the rate has declined steadily to a record low, with a small uptick at the end of 2019. The line is smooth with no repeating pattern within each year, which suggests the data is already seasonally adjusted.
+
+## Central Tendency
+
+```{r}
+summary(unemp)
+```
+
+```{r}
+boxplot(unemp, horizontal = TRUE, main = "Boxplot of the NY Unemployment Rate", xlab = "%")
+```
+
+The minimum is `r min(unemp)`%, the 1st quartile is `r quantile(unemp, 0.25)`%, the median is `r median(unemp)`%, the mean is `r round(mean(unemp), 2)`%, the 3rd quartile is `r quantile(unemp, 0.75)`% and the maximum is `r max(unemp)`%.
+
+The middle half of the months fall between `r quantile(unemp, 0.25)`% and `r quantile(unemp, 0.75)`%, a wide range that reflects the large swings of the business cycle. The mean is below the median, so the distribution is skewed to the left: the low rates of recent years pull the mean down. The boxplot shows no outliers.
+
+## Decomposition
+
+```{r}
+stl_decomp <- stl(unemp, s.window = "periodic")
+plot(stl_decomp, main = "STL Decomposition of the Unemployment Rate")
+
+decomp <- decompose(unemp)
+plot(decomp)
+```
+
+
+####  Is the time serie seasonal?
+ The seasonal component is very small compared with the trend. The seasonal indices below range only from about -0.01 to +0.01 percentage points, smaller than the 0.1 rounding of the data, while the series itself moves between 3.8% and 11.5%. So the series is not meaningfully seasonal. This is expected because the published rate is seasonally adjusted.
+
+####Is the decomposition additive or multiplicative?
+The small seasonal swing does not grow or shrink with the level of unemployment, so there is no reason to use a multiplicative model.
+
+```{r}
+decomp$figure
+```
+
+The values above are the seasonal monthly indices for January to December.
+
+```{r}
+month.name[which.max(decomp$figure)]
+month.name[which.min(decomp$figure)]
+```
+
+The highest index is for the month printed first above and the lowest for the month printed second. The difference between them is less than 0.03 points, so it is noise left after seasonal adjustment rather than a real pattern. In unadjusted data, unemployment is usually higher in January, when holiday jobs end, and in early summer, when students enter the labor force. It is lower in spring and late autumn, when construction, retail and holiday hiring increase. These effects were removed before the data was published.
+
+```{r}
+unemp_sa <- seasadj(decomp)
+plot(unemp, main = "Actual vs Seasonally Adjusted Unemployment Rate", ylab = "%")
+lines(unemp_sa, col = "red")
+legend("topright", legend = c("Actual", "Seasonally adjusted"), col = c("black", "red"), lty = 1)
+```
+
+The two lines lie on top of each other. Seasonality does not cause big fluctuations in this time series. The movements come from the trend and the business cycle.
+
+## Naive Method
+
+```{r}
+naive_fc <- naive(unemp, h = 12)
+summary(naive_fc)
+plot(naive_fc, main = "Naive Forecast")
+```
+
+### Residual Analysis
+
+```{r}
+plot(naive_fc$residuals, main = "Naive Forecast Residuals Plot", ylab = "Residuals")
+abline(h = 0, col = "red")
+```
+
+The residuals are the change from one month to the next. They are centered close to zero, so the method is not biased. The largest residuals cluster in recession periods such as 2001 and 2008-09, when unemployment rose month after month.
+
+```{r}
+hist(naive_fc$residuals, main = "Histogram of Naive Residuals", xlab = "Residuals")
+```
+
+The histogram is centered near zero but skewed to the right: there are a few large positive errors (sudden jumps in unemployment) and many small negative ones. The bars sit on multiples of 0.1 because the data is rounded to one decimal.
+
+```{r}
+cbind(Fitted = fitted(naive_fc), Residuals = residuals(naive_fc)) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = Fitted, y = Residuals)) + geom_point() + ggtitle("Naive: Fitted vs Residuals")
+```
+
+There is no clear pattern between the fitted values and the residuals; the spread is similar at low and high values. The points form vertical bands because of the rounding.
+
+```{r}
+cbind(Actual = unemp, Residuals = residuals(naive_fc)) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = Actual, y = Residuals)) + geom_point() + ggtitle("Naive: Actual vs Residuals")
+```
+
+The residuals are spread evenly around zero across the range of actual values, with no strong pattern.
+
+```{r}
+Acf(naive_fc$residuals, main = "ACF of Naive Residuals")
+Box.test(naive_fc$residuals, lag = 24, type = "Ljung-Box")
+```
+
+The ACF has large spikes well above the blue lines, especially at lag 1. The residuals are autocorrelated: when unemployment rises one month it tends to keep rising the next month. The Naive method ignores this momentum, so a better model is possible.
+
+### Five Measures of Accuracy
+
+```{r}
+naive_accuracy <- accuracy(naive_fc)
+naive_accuracy[, c("ME", "RMSE", "MAE", "MPE", "MAPE")]
+```
+
+### Forecast for the Next Year
+
+```{r}
+naive_fc
+plot(naive_fc, main = "Naive Forecast for 2020")
+```
+
+### Summary
+
+The accuracy is good for a one-month-ahead guess, with an RMSE of 0.135 and a MAPE of 1.390, because the rate changes slowly from month to month. The Naive method predicts the rate will stay steady through December 2020. It is the simplest benchmark, but its residuals are autocorrelated and its prediction interval widens quickly.
+
+## Simple Moving Averages
+
+```{r}
+mavg3 <- ma(unemp, order = 3)
+mavg6 <- ma(unemp, order = 6)
+mavg9 <- ma(unemp, order = 9)
+plot(unemp, main = "Unemployment Rate with Moving Averages", ylab = "%")
+lines(mavg3, col = "red")
+lines(mavg6, col = "blue")
+lines(mavg9, col = "green")
+legend("topright", legend = c("Actual", "MA(3)", "MA(6)", "MA(9)"), col = c("black", "red", "blue", "green"), lty = 1)
+```
+
+### (Bonus) Forecast for the Next 12 Months
+
+The order 3 moving average follows the data most closely, so it is used. The forecast for every month of 2020 is the average of the last three months.
+
+```{r}
+ma3_forecast <- ts(rep(mean(tail(unemp, 3)), 12), start = c(2020, 1), frequency = 12)
+ma3_forecast
+plot(window(unemp, start = 2010), xlim = c(2010, 2021), main = "MA(3) Forecast for 2020", ylab = "%")
+lines(ma3_forecast, col = "red", lwd = 2)
+```
+
+As the moving average order goes up, the line becomes smoother and hides the small month-to-month changes. A higher order also reacts more slowly at turning points, such as the 2009 peak. Because this series is already smooth, a short order (3) tracks it best.
+
+## Simple Smoothing
+
+```{r}
+ses_fc <- ses(unemp, h = 12)
+summary(ses_fc)
+plot(ses_fc, main = "Simple Smoothing Forecast")
+```
+
+The value of alpha is `r round(ses_fc$model$par["alpha"], 4)`. Alpha is the weight given to the most recent observation. A value close to 1 means the forecast is almost entirely the latest month, so simple smoothing behaves almost like the Naive method for this series.
+
+The value of the initial state is `r round(ses_fc$model$par["l"], 3)`, the estimated starting level of the unemployment rate in January 1976.
+
+The value of sigma is `r round(sqrt(ses_fc$model$sigma2), 4)`. Sigma is the standard deviation of the one-step-ahead errors: a typical monthly forecast error is about that many percentage points. It also sets the width of the prediction intervals.
+
+### Residual Analysis
+
+```{r}
+plot(ses_fc$residuals, main = "Simple Smoothing Residuals Plot", ylab = "Residuals")
+abline(h = 0, col = "red")
+```
+
+The residuals are centered close to zero, with the largest errors in recession periods. The plot looks almost the same as the Naive residuals.
+
+```{r}
+hist(ses_fc$residuals, main = "Histogram of Simple Smoothing Residuals", xlab = "Residuals")
+```
+
+The histogram is centered near zero and skewed to the right, the same shape as for the Naive method: sudden rises in unemployment produce the few large positive errors.
+
+```{r}
+cbind(Fitted = fitted(ses_fc), Residuals = residuals(ses_fc)) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = Fitted, y = Residuals)) + geom_point() + ggtitle("Simple Smoothing: Fitted vs Residuals")
+```
+
+There is no clear pattern between the fitted values and the residuals.
+
+```{r}
+cbind(Actual = unemp, Residuals = residuals(ses_fc)) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = Actual, y = Residuals)) + geom_point() + ggtitle("Simple Smoothing: Actual vs Residuals")
+```
+
+The residuals are spread evenly around zero across the range of actual values.
+
+```{r}
+Acf(ses_fc$residuals, main = "ACF of Simple Smoothing Residuals")
+Box.test(ses_fc$residuals, lag = 24, type = "Ljung-Box")
+```
+
+The ACF has large spikes above the blue lines, so the residuals are still autocorrelated. Simple smoothing has no trend term and cannot follow the momentum in the series.
+
+### Five Measures of Accuracy
+
+```{r}
+ses_accuracy <- accuracy(ses_fc)
+ses_accuracy[, c("ME", "RMSE", "MAE", "MPE", "MAPE")]
+```
+
+### Forecast for the Next Year
+
+```{r}
+ses_fc
+plot(ses_fc, main = "Simple Smoothing Forecast for 2020")
+```
+
+### Summary
+
+The accuracy is about the same as the Naive method, with an RMSE of `r round(ses_accuracy[, "RMSE"], 3)` and a MAPE of `r round(ses_accuracy[, "MAPE"], 2)`%. It predicts a flat `r round(ses_fc$mean[12], 2)`% for every month of 2020. Simple smoothing suits data with no trend or seasonality; this series has long trends, so the method just carries the last level forward.
+
+## Holt-Winters
+
+```{r}
+hw_fc <- hw(unemp, h = 12, seasonal = "additive")
+summary(hw_fc)
+plot(hw_fc, main = "Holt-Winters Forecast")
+```
+
+The value of alpha is `r round(hw_fc$model$par["alpha"], 4)`. Alpha is the smoothing weight for the level: a value near 1 means the level follows the latest data closely, and a value near 0 means it is a long average.
+
+The value of beta is `r round(hw_fc$model$par["beta"], 4)`. Beta is the smoothing weight for the trend (the slope): a small value means the slope changes slowly, and a large value means it follows the recent direction quickly.
+
+The value of gamma is `r round(hw_fc$model$par["gamma"], 4)`. Gamma is the smoothing weight for the seasonal pattern: a small value means the seasonal pattern barely changes over time.
+
+The initial states are printed in the summary above. The initial level is `r round(hw_fc$model$par["l"], 3)`, the starting unemployment rate in 1976. The initial trend is `r round(hw_fc$model$par["b"], 4)`, the starting monthly change. The initial seasonal states (s) are the starting monthly deviations from the level; they are all close to zero, which again shows there is almost no seasonality.
+
+The value of sigma is `r round(sqrt(hw_fc$model$sigma2), 4)`, the standard deviation of the one-step-ahead errors.
+
+### Residual Analysis
+
+```{r}
+plot(hw_fc$residuals, main = "Holt-Winters Residuals Plot", ylab = "Residuals")
+abline(h = 0, col = "red")
+```
+
+The residuals are centered around zero. The largest errors again appear in recession periods, when unemployment changed quickly.
+
+```{r}
+hist(hw_fc$residuals, main = "Histogram of Holt-Winters Residuals", xlab = "Residuals")
+```
+
+The histogram is centered near zero. Because the trend term follows the direction of the series, the errors are smaller than for the Naive method.
+
+```{r}
+cbind(Fitted = fitted(hw_fc), Residuals = residuals(hw_fc)) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = Fitted, y = Residuals)) + geom_point() + ggtitle("Holt-Winters: Fitted vs Residuals")
+```
+
+There is no clear pattern between the fitted values and the residuals.
+
+```{r}
+cbind(Actual = unemp, Residuals = residuals(hw_fc)) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = Actual, y = Residuals)) + geom_point() + ggtitle("Holt-Winters: Actual vs Residuals")
+```
+
+The residuals are spread around zero across the range of actual values.
+
+```{r}
+Acf(hw_fc$residuals, main = "ACF of Holt-Winters Residuals")
+Box.test(hw_fc$residuals, lag = 24, type = "Ljung-Box", fitdf = 3)
+```
+
+Spikes outside the blue lines show autocorrelation left in the residuals. A Ljung-Box p-value below 0.05 confirms that the residuals are not white noise.
+
+### Five Measures of Accuracy
+
+```{r}
+hw_accuracy <- accuracy(hw_fc)
+hw_accuracy[, c("ME", "RMSE", "MAE", "MPE", "MAPE")]
+```
+
+### Forecast for the Next Year
+
+```{r}
+hw_fc
+plot(hw_fc, main = "Holt-Winters Forecast for 2020")
+```
+
+### Summary
+
+The RMSE is `r round(hw_accuracy[, "RMSE"], 3)` and the MAPE is `r round(hw_accuracy[, "MAPE"], 2)`%. Holt-Winters predicts `r round(hw_fc$mean[12], 2)`% for December 2020. It adds a trend and a seasonal component to simple smoothing. The trend helps, but the seasonal part adds little because the data is seasonally adjusted.
+
+## ARIMA or Box-Jenkins
+
+### Stationarity
+
+```{r}
+summary(urca::ur.kpss(unemp))
+ndiffs(unemp)
+nsdiffs(unemp)
+```
+
+The time series is not stationary. The KPSS test statistic is above the 5% critical value, so stationarity is rejected. The level of unemployment wanders with the business cycle instead of returning to a fixed mean. ndiffs suggests `r ndiffs(unemp)` difference(s) to make it stationary. nsdiffs is `r nsdiffs(unemp)`, so a seasonal component is not needed.
+
+```{r}
+unemp_diff <- diff(unemp, differences = 1)
+plot(unemp_diff, main = "Differenced Unemployment Rate", ylab = "Change")
+summary(urca::ur.kpss(unemp_diff))
+```
+
+After one difference the series moves around zero, and the KPSS statistic is below the critical value, so the differenced series is stationary.
+
+```{r}
+tsdisplay(unemp_diff)
+Acf(unemp_diff, main = "ACF of the Differenced Series")
+Pacf(unemp_diff, main = "PACF of the Differenced Series")
+```
+
+The ACF decays slowly, which points to an autoregressive (AR) process. The PACF has its largest spikes in the first two or three lags and then dies down, which points to AR(2) or AR(3), possibly with an MA term. The possible models are ARIMA(1,1,0), ARIMA(2,1,0), ARIMA(3,1,0), ARIMA(1,1,1), ARIMA(1,1,2) and ARIMA(2,1,1).
+
+### AIC, BIC and Sigma^2 of the Possible Models
+
+```{r}
+fit1 <- Arima(unemp, order = c(1, 1, 0))
+fit2 <- Arima(unemp, order = c(2, 1, 0))
+fit3 <- Arima(unemp, order = c(3, 1, 0))
+fit4 <- Arima(unemp, order = c(1, 1, 1))
+fit5 <- Arima(unemp, order = c(1, 1, 2))
+fit6 <- Arima(unemp, order = c(2, 1, 1))
+
+arima_table <- data.frame(
+  Model  = c("ARIMA(1,1,0)", "ARIMA(2,1,0)", "ARIMA(3,1,0)", "ARIMA(1,1,1)", "ARIMA(1,1,2)", "ARIMA(2,1,1)"),
+  AIC    = c(fit1$aic, fit2$aic, fit3$aic, fit4$aic, fit5$aic, fit6$aic),
+  BIC    = c(fit1$bic, fit2$bic, fit3$bic, fit4$bic, fit5$bic, fit6$bic),
+  Sigma2 = c(fit1$sigma2, fit2$sigma2, fit3$sigma2, fit4$sigma2, fit5$sigma2, fit6$sigma2))
+arima_table
+
+auto_fit <- auto.arima(unemp, trace = TRUE, stepwise = FALSE)
+auto_fit
+```
+
+```{r}
+fits <- list(fit1, fit2, fit3, fit4, fit5, fit6)
+arima_fit <- fits[[which.min(arima_table$AIC)]]
+arima_fit
+```
+
+The selected model is `r arima_table$Model[which.min(arima_table$AIC)]` because it has the lowest AIC. A lower AIC and BIC mean a better balance between fit and simplicity, and a lower sigma^2 means smaller errors. The auto.arima result is shown above for comparison.
+
+### Final Formula
+
+```{r}
+coef(arima_fit)
+```
+
+With Y the unemployment rate and dY the monthly change (Y[t] - Y[t-1]), the model is:
+
+dY[t] = (AR coefficients) x past changes dY[t-1], dY[t-2], ... + e[t] + (MA coefficients) x past errors e[t-1], e[t-2], ...
+
+using the coefficients printed above, where e[t] is white noise with variance `r round(arima_fit$sigma2, 5)`. In words, next month's change in unemployment depends on the most recent changes, so a rise tends to be followed by further rises.
+
+### Residual Analysis
+
+```{r}
+plot(arima_fit$residuals, main = "ARIMA Residuals Plot", ylab = "Residuals")
+abline(h = 0, col = "red")
+```
+
+The residuals are centered around zero and are smaller than the Naive residuals.
+
+```{r}
+hist(arima_fit$residuals, main = "Histogram of ARIMA Residuals", xlab = "Residuals")
+```
+
+The histogram is centered near zero and narrower than for the Naive method.
+
+```{r}
+cbind(Fitted = fitted(arima_fit), Residuals = residuals(arima_fit)) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = Fitted, y = Residuals)) + geom_point() + ggtitle("ARIMA: Fitted vs Residuals")
+```
+
+There is no clear pattern between the fitted values and the residuals.
+
+```{r}
+cbind(Actual = unemp, Residuals = residuals(arima_fit)) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = Actual, y = Residuals)) + geom_point() + ggtitle("ARIMA: Actual vs Residuals")
+```
+
+The residuals are spread around zero across the range of actual values.
+
+```{r}
+Acf(arima_fit$residuals, main = "ACF of ARIMA Residuals")
+Box.test(residuals(arima_fit), lag = 24, type = "Ljung-Box", fitdf = length(coef(arima_fit)))
+```
+
+The large lag-1 spike seen in the Naive and simple smoothing residuals is gone. Most bars stay inside the blue lines, so ARIMA has captured most of the structure. A Ljung-Box p-value above 0.05 means the residuals are white noise.
+
+### Five Measures of Accuracy
+
+```{r}
+arima_accuracy <- accuracy(arima_fit)
+arima_accuracy[, c("ME", "RMSE", "MAE", "MPE", "MAPE")]
+```
+
+### Forecast
+
+Next one year:
+
+```{r}
+arima_fc12 <- forecast(arima_fit, h = 12)
+arima_fc12
+plot(arima_fc12, main = "ARIMA Forecast for the Next Year")
+```
+
+Next two years:
+
+```{r}
+arima_fc24 <- forecast(arima_fit, h = 24)
+arima_fc24
+plot(arima_fc24, main = "ARIMA Forecast for the Next Two Years")
+```
+
+### Summary
+
+The RMSE is `r round(arima_accuracy[, "RMSE"], 3)` and the MAPE is `r round(arima_accuracy[, "MAPE"], 2)`%, the best in-sample fit of the methods. ARIMA predicts `r round(arima_fc24$mean[12], 2)`% in December 2020 and `r round(arima_fc24$mean[24], 2)`% in December 2021. Because unemployment ticked up at the end of 2019, the model continues that rise for a while before levelling off. The prediction interval is wide in the second year.
+
+## Accuracy Summary
+
+```{r}
+accuracy_table <- rbind(
+  Naive = naive_accuracy[, c("ME", "RMSE", "MAE", "MPE", "MAPE")],
+  Simple_Smoothing = ses_accuracy[, c("ME", "RMSE", "MAE", "MPE", "MAPE")],
+  Holt_Winters = hw_accuracy[, c("ME", "RMSE", "MAE", "MPE", "MAPE")],
+  ARIMA = arima_accuracy[, c("ME", "RMSE", "MAE", "MPE", "MAPE")])
+round(accuracy_table, 4)
+```
+
+Best method for each measure (closest to zero):
+
+```{r}
+rownames(accuracy_table)[apply(abs(accuracy_table), 2, which.min)]
+```
+
+Worst method for each measure:
+
+```{r}
+rownames(accuracy_table)[apply(abs(accuracy_table), 2, which.max)]
+```
+
+The two lines above follow the order ME, RMSE, MAE, MPE, MAPE.
+
+Naive uses the last observed value as the forecast. It is the simplest benchmark that every other method must beat.
+
+Simple moving average uses the average of the last few months. It smooths out noise but reacts slowly at turning points.
+
+Simple smoothing is a weighted average of past values, with more weight on recent months. It is useful for data with no trend or seasonality.
+
+Holt-Winters smooths the level, the trend and the seasonal pattern separately. It is useful for data with both trend and seasonality.
+
+ARIMA models the series using its own past values and past errors after differencing. It is useful because it captures momentum and autocorrelation.
+
+### Hold-Out Test
+
+To check how well each method forecasts months it has not seen, each one is fitted on 1976-2017 and used to forecast 2018-2019.
+
+```{r}
+train <- window(unemp, end = c(2017, 12))
+test <- window(unemp, start = c(2018, 1))
+
+naive_test <- naive(train, h = 24)
+ses_test <- ses(train, h = 24)
+hw_test <- hw(train, h = 24, seasonal = "additive")
+arima_test <- forecast(Arima(train, order = arimaorder(arima_fit)), h = 24)
+
+test_table <- rbind(
+  Naive = accuracy(naive_test, test)["Test set", c("ME", "RMSE", "MAE", "MPE", "MAPE")],
+  Simple_Smoothing = accuracy(ses_test, test)["Test set", c("ME", "RMSE", "MAE", "MPE", "MAPE")],
+  Holt_Winters = accuracy(hw_test, test)["Test set", c("ME", "RMSE", "MAE", "MPE", "MAPE")],
+  ARIMA = accuracy(arima_test, test)["Test set", c("ME", "RMSE", "MAE", "MPE", "MAPE")])
+round(test_table, 4)
+```
+
+The method with the lowest test RMSE is the most reliable for forecasting new months.
+
+## Conclusion
+
+Over 1976-2019 the unemployment rate in New York moved in long business cycles between 3.8% and 11.5%. It rose quickly in each recession and fell slowly in each recovery, and from 2012 it declined steadily to a record low in 2019. The series is not meaningfully seasonal because it is published seasonally adjusted.
+
+Over the next year the ARIMA model forecasts `r round(arima_fc24$mean[12], 2)`% for December 2020, compared with `r tail(unemp, 1)`% in December 2019, so the rate is expected to increase slightly. Over the next two years it forecasts `r round(arima_fc24$mean[24], 2)`% for December 2021, so the rate is expected to stay close to that level. The Naive and simple smoothing methods expect the rate to stay flat at `r tail(unemp, 1)`%.
+
+Ranking of the forecasting methods by RMSE on the historical data (best first):
+
+```{r}
+rownames(accuracy_table)[order(accuracy_table[, "RMSE"])]
+```
+
+Ranking by RMSE on the hold-out test (best first):
+
+```{r}
+rownames(test_table)[order(test_table[, "RMSE"])]
+```
+
+These methods learn only from the past values of the series. They cannot foresee sudden shocks such as a pandemic or a financial crisis, so the forecast should be updated as new monthly data arrives.
